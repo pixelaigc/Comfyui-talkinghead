@@ -46,7 +46,7 @@ Load Image → Talkinghead → Save Video の最小構成です。`audio` をつ
 
 ```bash
 cd ComfyUI/custom_nodes
-git clone <このリポジトリのURL> Comfyui-talkinghead
+git clone https://github.com/knishika62/Comfyui-talkinghead Comfyui-talkinghead
 cd Comfyui-talkinghead
 pip install --no-deps git+https://github.com/Ampixa/talkinghead   # 本体。依存を固定なしで入れる（ComfyUI の torch / numpy を壊さないため）
 pip install -r requirements.txt
