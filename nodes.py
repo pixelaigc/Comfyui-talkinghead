@@ -67,6 +67,33 @@ def _get_avatar(image_np, renderer, workdir):
 
 
 @contextlib.contextmanager
+def _lip_gain(gain):
+    """放大嘴部开合幅度，不修改已安装的 ampixa_talkinghead 包。
+
+    模型默认把驱动表情的嘴部通道权重设为 1.0，常常导致嘴唇几乎不动。
+    这里只放大「驱动表情 − 源图表情」在 7 个嘴部通道上的差值，眼睛和姿态不受影响。
+    """
+    if gain == 1.0:
+        yield
+        return
+    from ampixa_talkinghead.ops import motion_stitch
+    original = motion_stitch._fix_exp_for_x_d_info_v2
+    lip = np.zeros((1, 63), dtype=np.float32)
+    lip.reshape(1, 21, 3)[0, [6, 12, 14, 17, 19, 20], :] = 1.0
+
+    def patched(x_d_info, x_s_info, delta_eye, a1, a2, a3):
+        src = x_s_info["exp"]
+        base = src * a2 + delta_eye * a3
+        original(x_d_info, x_s_info, delta_eye, a1, a2, a3)
+        delta = (x_d_info["exp"] - base) * lip * (gain - 1.0)
+        x_d_info["exp"] = x_d_info["exp"] + delta
+        return x_d_info
+
+    with mock.patch.object(motion_stitch, "_fix_exp_for_x_d_info_v2", patched):
+        yield
+
+
+@contextlib.contextmanager
 def _torch_renderer_only():
     """只要能导入 tensorrt，renderers.create() 就会选用 TensorRT；此处强制其始终返回 PyTorch。"""
     _, renderers = _talkinghead()
@@ -218,6 +245,8 @@ class TalkingheadGenerate:
                                 "tooltip": "将 Avatar 和渲染器保留在显存中，供下次运行复用"}),
                 "output_frames": ("BOOLEAN", {"default": False,
                                   "tooltip": "默认关闭。把所有帧作为 IMAGE 返回会占用数 GB 内存；只用 video 输出时无需开启"}),
+                "lip_gain": ("FLOAT", {"default": 1.8, "min": 1.0, "max": 3.0, "step": 0.1,
+                                  "tooltip": "嘴部开合强度。1.0=模型默认（常几乎不动）；1.8=口型更清晰；超过 2.5 可能失真"}),
             },
         }
 
@@ -227,7 +256,7 @@ class TalkingheadGenerate:
     CATEGORY = "talkinghead"
 
     def generate(self, image, text, voice, renderer, emotion, head_motion, gestures, seed, audio=None,
-                 tts_speed=1.0, keep_loaded=True, output_frames=False):
+                 tts_speed=1.0, keep_loaded=True, output_frames=False, lip_gain=1.8):
         import imageio
         if audio is None:
             if not text.strip():
@@ -238,7 +267,7 @@ class TalkingheadGenerate:
             avatar = _get_avatar(np_img, renderer, tmp)
             wav_path, out_path = os.path.join(tmp, "speech.wav"), os.path.join(tmp, "out.mp4")
             _write_wav(audio, wav_path)
-            with _torch_renderer_only():
+            with _torch_renderer_only(), _lip_gain(lip_gain):
                 avatar.speak(wav_path, out_path, emotion=None if emotion == "default" else emotion,
                              head_motion=head_motion, gestures="auto" if gestures == "auto" else None, seed=seed)
             log.info("talkinghead: %s", avatar.last_stats)

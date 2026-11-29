@@ -48,6 +48,7 @@
 | `seed` | 相同输入 + 相同 seed 可复现同一视频 |
 | `keep_loaded` | 是否将模型常驻显存，供下次运行复用 |
 | `output_frames` | 默认关闭。是否把全部帧作为 IMAGE 返回；**只用 video 输出时务必保持关闭**，否则长视频会占用数 GB 内存导致 OOM |
+| `lip_gain` | 嘴部开合强度，默认 1.8。模型默认（1.0）常导致嘴唇几乎不动、像在舌头里发声；1.8 口型明显；超过 2.5 可能失真 |
 
 输出为 `video`（VIDEO，含音频）、`frames`（IMAGE，25fps）、`audio`（AUDIO）。旧版 ComfyUI 无 VIDEO 类型时，仅输出 `frames` 和 `audio`。
 
