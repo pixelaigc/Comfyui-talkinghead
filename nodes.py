@@ -1,7 +1,7 @@
-"""ComfyUI nodes for ampixa/talkinghead: one photo + speech (your clip, or English TTS) -> lip-synced video.
+"""ampixa/talkinghead 的 ComfyUI 节点：一张照片 + 语音（自备音频或英文 TTS）→ 口型同步视频。
 
-PyTorch only (no TensorRT / ONNX Runtime / Core ML): the Avatar is built with network_backend="torch" and the
-render networks are created directly as PyTorch modules on the current CUDA device.
+仅使用 PyTorch（不依赖 TensorRT / ONNX Runtime / Core ML）：Avatar 以 network_backend="torch" 构建，
+渲染网络直接作为 PyTorch 模块创建在当前 CUDA 设备上。
 """
 import contextlib
 import gc
@@ -21,8 +21,8 @@ log = logging.getLogger("comfyui-talkinghead")
 EMOTIONS = ["default", "neutral", "happy", "sad", "angry", "disgust", "fear", "surprise", "contempt"]
 FPS = 25
 
-# All model weights are downloaded automatically on first use into <this node folder>/weights/.
-# AMPIXA_TH_WEIGHTS (a complete local weights folder) still takes precedence for the talkinghead models.
+# 所有模型权重在首次使用时自动下载到 <本节点目录>/weights/。
+# 若已设置 AMPIXA_TH_WEIGHTS（完整的本地权重目录），talkinghead 模型优先使用它。
 WEIGHTS_DIR = Path(__file__).resolve().parent / "weights"
 os.environ.setdefault("AMPIXA_TH_CACHE", str(WEIGHTS_DIR / "talkinghead"))
 
@@ -32,7 +32,7 @@ def _talkinghead():
         import ampixa_talkinghead  # noqa: F401
     except ImportError as exc:
         raise ImportError(
-            "ampixa_talkinghead is not installed. In the ComfyUI Python environment run: "
+            "未安装 ampixa_talkinghead。请在 ComfyUI 的 Python 环境中执行："
             "pip install --no-deps git+https://github.com/Ampixa/talkinghead  "
             "&&  pip install -r requirements.txt"
         ) from exc
@@ -40,7 +40,7 @@ def _talkinghead():
     return Avatar, renderers
 
 
-# One cached Avatar (face registration costs 1-3 s, the renderer weights are large).
+# 缓存单个 Avatar（人脸注册耗时 1-3 秒，渲染器权重较大）。
 _cache = {"key": None, "avatar": None}
 
 
@@ -68,10 +68,10 @@ def _get_avatar(image_np, renderer, workdir):
 
 @contextlib.contextmanager
 def _torch_renderer_only():
-    """renderers.create() picks TensorRT whenever `tensorrt` is importable; make it always return PyTorch."""
+    """只要能导入 tensorrt，renderers.create() 就会选用 TensorRT；此处强制其始终返回 PyTorch。"""
     _, renderers = _talkinghead()
 
-    def device():  # CUDA when available, else CPU. MPS is skipped: it renders corrupted frames (verified).
+    def device():  # 有 CUDA 用 CUDA，否则用 CPU。跳过 MPS：实测会渲染出损坏画面（条纹）。
         return "cuda" if torch.cuda.is_available() else "cpu"
 
     def create(renderer="auto"):
@@ -82,8 +82,8 @@ def _torch_renderer_only():
         yield
 
 
-VOICES = {"female": "af_heart", "male": "am_michael"}  # Kokoro-82M American English voices
-_TTS_FILES = {  # downloaded on first use into weights/kokoro/
+VOICES = {"female": "af_heart", "male": "am_michael"}  # Kokoro-82M 美式英语音色
+_TTS_FILES = {  # 首次使用时下载到 weights/kokoro/
     "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
     "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
 }
@@ -94,44 +94,44 @@ def _download(url, dst):
     import urllib.request
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(dst.suffix + ".part")
-    log.info("downloading %s", url)
+    log.info("正在下载 %s", url)
     urllib.request.urlretrieve(url, tmp)
     tmp.replace(dst)
 
 
 def _synthesize(text, voice, speed):
-    """English text -> AUDIO dict (Kokoro-82M via kokoro-onnx, Apache-2.0; Python 3.10-3.13)."""
+    """英文文本 → AUDIO 字典（经 kokoro-onnx 调用 Kokoro-82M，Apache-2.0；支持 Python 3.10-3.13）。"""
     try:
         from kokoro_onnx import Kokoro
     except ImportError as exc:
-        raise ImportError("Text-to-speech needs the `kokoro-onnx` package: pip install -r requirements.txt "
-                          "(or connect an audio input instead)") from exc
+        raise ImportError("文本转语音需要 `kokoro-onnx` 包：请执行 pip install -r requirements.txt "
+                          "（或改为连接一个 audio 输入）") from exc
     if _tts["model"] is None:
         paths = {}
         for name, url in _TTS_FILES.items():
             paths[name] = WEIGHTS_DIR / "kokoro" / name
             if not paths[name].exists():
                 _download(url, paths[name])
-        # CPU only, explicitly: with onnxruntime-gpu installed kokoro-onnx would otherwise try every provider
-        # (TensorRT included), which crashes the whole ComfyUI process when TensorRT's DLLs are missing.
+        # 显式固定使用 CPU：若装了 onnxruntime-gpu，kokoro-onnx 会尝试所有 provider
+        #（包括 TensorRT），当 TensorRT 的 DLL 缺失时会导致整个 ComfyUI 进程崩溃。
         import onnxruntime as ort
         session = ort.InferenceSession(str(paths["kokoro-v1.0.onnx"]), providers=["CPUExecutionProvider"])
         _tts["model"] = Kokoro.from_session(session, str(paths["voices-v1.0.bin"]))
     wav, sr = _tts["model"].create(text, voice=VOICES[voice], speed=speed, lang="en-us")
     if len(wav) == 0:
-        raise ValueError("text-to-speech produced no audio; is the text empty or non-English?")
+        raise ValueError("文本转语音未产生音频；文本是否为空或包含非英语内容？")
     return {"waveform": torch.from_numpy(wav).float()[None, None], "sample_rate": int(sr)}
 
 
 def _write_wav(audio, path):
     from scipy.io import wavfile
-    wav = audio["waveform"][0].float().mean(dim=0).cpu().numpy()  # [B, C, T] -> mono [T]
+    wav = audio["waveform"][0].float().mean(dim=0).cpu().numpy()  # [B, C, T] → 单声道 [T]
     wavfile.write(path, int(audio["sample_rate"]), wav.astype(np.float32))
 
 
 try:  # ComfyUI >= 0.3.x
     from comfy_api.input_impl import VideoFromFile
-except Exception:  # older ComfyUI: no VIDEO type
+except Exception:  # 旧版 ComfyUI：无 VIDEO 类型
     VideoFromFile = None
 
 
@@ -142,22 +142,22 @@ class TalkingheadGenerate:
             "required": {
                 "image": ("IMAGE",),
                 "text": ("STRING", {"multiline": True, "default": "Hello! Nice to meet you.",
-                                    "tooltip": "English only. Spoken by the TTS voice when no audio is connected."}),
-                "voice": (list(VOICES), {"default": "female", "tooltip": "TTS voice (used only without audio)"}),
+                                    "tooltip": "仅支持英语。未连接 audio 时由 TTS 语音朗读。"}),
+                "voice": (list(VOICES), {"default": "female", "tooltip": "TTS 音色（仅在未连接 audio 时生效）"}),
                 "renderer": (["full", "realtime"], {"default": "full",
-                             "tooltip": "full = original decoder, best quality. realtime = slim renderer, faster."}),
+                             "tooltip": "full = 原始解码器，质量最佳；realtime = 轻量渲染器，速度更快。"}),
                 "emotion": (EMOTIONS, {"default": "default"}),
                 "head_motion": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 3.0, "step": 0.05,
-                                          "tooltip": "0 = still head, 1.5 = livelier"}),
+                                          "tooltip": "0 = 头部静止，1.5 = 动作更明显"}),
                 "gestures": (["none", "auto"], {"default": "auto",
-                             "tooltip": "auto = nods and tilts that follow the speech rhythm"}),
+                             "tooltip": "auto = 随语音节奏点头、倾斜"}),
                 "seed": ("INT", {"default": 1, "min": 0, "max": 0xFFFFFFFF}),
             },
             "optional": {
-                "audio": ("AUDIO", {"tooltip": "Your own speech clip. When connected, text and voice are ignored."}),
+                "audio": ("AUDIO", {"tooltip": "自备台词语音。连接后 text 与 voice 将被忽略。"}),
                 "tts_speed": ("FLOAT", {"default": 1.0, "min": 0.5, "max": 2.0, "step": 0.05}),
                 "keep_loaded": ("BOOLEAN", {"default": True,
-                                "tooltip": "Keep the avatar and renderer in VRAM for the next run"}),
+                                "tooltip": "将 Avatar 和渲染器保留在显存中，供下次运行复用"}),
             },
         }
 
@@ -171,9 +171,9 @@ class TalkingheadGenerate:
         import imageio
         if audio is None:
             if not text.strip():
-                raise ValueError("Connect an audio input or enter some text for the TTS voice.")
+                raise ValueError("请连接 audio 输入，或输入文本以使用 TTS 语音。")
             audio = _synthesize(text.strip(), voice, tts_speed)
-        np_img = (image[0].clamp(0, 1).cpu().numpy() * 255).round().astype(np.uint8)  # first frame only
+        np_img = (image[0].clamp(0, 1).cpu().numpy() * 255).round().astype(np.uint8)  # 仅使用第一帧
         with tempfile.TemporaryDirectory(prefix="talkinghead_") as tmp:
             avatar = _get_avatar(np_img, renderer, tmp)
             wav_path, out_path = os.path.join(tmp, "speech.wav"), os.path.join(tmp, "out.mp4")
@@ -199,4 +199,4 @@ class TalkingheadGenerate:
 
 
 NODE_CLASS_MAPPINGS = {"TalkingheadGenerate": TalkingheadGenerate}
-NODE_DISPLAY_NAME_MAPPINGS = {"TalkingheadGenerate": "Talkinghead (photo + audio → video)"}
+NODE_DISPLAY_NAME_MAPPINGS = {"TalkingheadGenerate": "Talkinghead（照片 + 音频 → 视频）"}
