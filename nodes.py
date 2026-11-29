@@ -106,6 +106,29 @@ _TTS_FILES = {  # 首次使用时下载到 weights/kokoro/
 }
 _tts = {"en": None, "zh": None}
 
+# kokoro-onnx 0.6.1 只调用 espeak-ng 做音素化：中文会输出带箭头声调（→↓↗↘）的 IPA，
+# 而 171 音素中文词表里放的是数字声调 1-5，箭头会被全部过滤掉，结果就是含混的乱音、
+# 完全听不懂。解决方法是改用 misaki 的中文 G2P 生成音素，把箭头声调映射成数字 1-5，
+# 并以 is_phonemes=True 直接传给模型，绕开 kokoro-onnx 的 espeak 音素化。
+_ZH_TONE = {"→": "1", "↗": "2", "↓": "3", "↘": "4"}
+_ZH_PUNCT = {"，": ",", "。": ".", "？": "?", "！": "!", "；": ";", "：": ":"}
+_ZH_IPA = {"ꭧ": "ʨ", "ɻ": "ɹ", "ɤ": "ə"}  # misaki 输出但不在 171 音素词表中的 IPA 符号
+_zh_g2p = None
+
+
+def _zh_phonemize(text, vocab):
+    """中文文本 → 仅含中文词表内符号的音素串。"""
+    global _zh_g2p
+    if _zh_g2p is None:
+        from misaki import zh
+        _zh_g2p = zh.ZHG2P()
+    out = []
+    for c in _zh_g2p(text):
+        c = _ZH_TONE.get(c) or _ZH_PUNCT.get(c) or _ZH_IPA.get(c) or c
+        if c in vocab:
+            out.append(c)
+    return "".join(out)
+
 
 def _download(url, dst):
     import urllib.request
@@ -145,8 +168,14 @@ def _synthesize(text, voice, speed):
         else:
             session = ort.InferenceSession(str(paths["kokoro-v1.0.onnx"]), providers=["CPUExecutionProvider"])
             _tts[key] = Kokoro.from_session(session, str(paths["voices-v1.0.bin"]))
-    lang = "cmn" if is_zh else "en-us"  # 普通话的 espeak 代码是 "cmn"，不是 "zh"
-    wav, sr = _tts[key].create(text, voice=voice_id, speed=speed, lang=lang)
+    if is_zh:
+        # 绕开 kokoro-onnx 的 espeak 音素化：它会把声调符号过滤掉。
+        phonemes = _zh_phonemize(text, _tts[key].tokenizer.vocab)
+        if not phonemes:
+            raise ValueError("中文音素化结果为空；请检查文本内容及 misaki[zh] 依赖。")
+        wav, sr = _tts[key].create(phonemes, voice=voice_id, speed=speed, lang="cmn", is_phonemes=True)
+    else:
+        wav, sr = _tts[key].create(text, voice=voice_id, speed=speed, lang="en-us")
     if len(wav) == 0:
         raise ValueError("文本转语音未产生音频；文本是否为空或语言不受支持？")
     return {"waveform": torch.from_numpy(wav).float()[None, None], "sample_rate": int(sr)}

@@ -92,7 +92,7 @@ pip install -r requirements.txt
 REM 1) 主体（--no-deps 避免覆盖 torch / numpy）
 "<PYTHON_EMBEDED>\python.exe" -m pip install --no-deps git+https://github.com/Ampixa/talkinghead
 
-REM 2) TTS（见下一节的镜像说明）
+REM 2) TTS（英文；中文音色还需第 6 节的 misaki[zh]）
 "<PYTHON_EMBEDED>\python.exe" -m pip install "kokoro-onnx>=0.6.1"
 
 REM 3) 音频依赖（单独装）
@@ -115,7 +115,7 @@ REM 5) 其余轻量依赖
 "<PYTHON_EMBEDED>\python.exe" -m pip install "kokoro-onnx>=0.6.1" -i https://mirrors.aliyun.com/pypi/simple/
 ```
 
-`kokoro-onnx` 是纯 Python 包，兼容 Python 3.10–3.13；依赖 `onnxruntime`（CPU 版即可）、`espeakng-loader`、`phonemizer` 等，pip 会自动装齐。
+`kokoro-onnx` 是纯 Python 包，兼容 Python 3.10–3.13；依赖 `onnxruntime`（CPU 版即可）、`espeakng-loader`、`phonemizer` 等，pip 会自动装齐。**中文音色还需另外安装 `misaki[zh]`**（见 [中文普通话音色](#中文普通话音色v11-zh-专用模型) 一节）。
 
 ### 4. 模型权重：国内用 HF 镜像预下载
 
@@ -184,7 +184,7 @@ snapshot_download(
 
 **为什么必须用 v1.1-zh**：英文 v1.0 模型的词表只有 114 个音素、**不含声调数字**。若把中文音色塞进 v1.0，espeak 生成的声调（`ni2`、`kɑu5`）会被词表全部过滤掉，语音变得非常生硬、像机器人。v1.1-zh 模型的词表有 171 个音素、含声调 1-5，中文自然度显著提升。
 
-节点按音色 ID 前缀自动路由：`z*` → v1.1-zh + espeak `cmn` + 中文词表；其余 → v1.0 + `en-us`。**下拉框选项名保持不变**，工作流无需改动。选中文音色时 `text` 请填中文。
+节点按音色 ID 前缀自动路由：`z*` → v1.1-zh + misaki 中文 G2P + 中文词表；其余 → v1.0 + espeak `en-us`。**下拉框选项名保持不变**，工作流无需改动。选中文音色时 `text` 请填中文。
 
 | 下拉框选项 | 内部音色 ID（v1.1-zh） | 性别 |
 |---|---|---|
@@ -199,9 +199,13 @@ snapshot_download(
 
 > **关于 HF 上的 `hexgrad/Kokoro-82M/voices/*.pt`**：那些是 PyTorch 原版音色文件（约 523 kB/个），音色 ID 沿用 `zf_xiaoxiao` 这类名字，属于 v1.0 体系。中文音质真正好的 v1.1-zh 模型（`hexgrad/Kokoro-82M-v1.1-zh`）音色 ID 是数字编号（`zf_001` 等，共 100 个），本节点选了其中男女各 4 个映射成易记的下拉框名字。
 >
-> **espeak 语言代码**：普通话是 `cmn`，不是 `zh`／`zh-CN`（后者会报 `language "zh" is not supported by the espeak backend`）。
+> **英文音色**：仍走 espeak `en-us`（espeak 的语言代码用 `cmn` 表示普通话，`zh` 不被支持）。中文音色已不走 espeak，改用下述 misaki 方案。
 >
-> **misaki 说明**：官方 v1.1-zh 示例用 `misaki-fork[zh]` 做 G2P，但该包只在 GitHub 提供、PyPI 各镜像均无；PyPI 上的 `misaki` 本体输出箭头声调（`↓`／`↘`），与 v1.1-zh 词表的数字声调不匹配。实测 espeak `cmn` 输出在中文词表下覆盖率 98-100%，声调完整保留，效果可用，故本节点采用 espeak 方案，无需额外安装 misaki。
+> **中文 G2P 与声调映射（关键）**：`kokoro-onnx` 0.6.1 的音素化只调用 espeak-ng，对中文会输出带箭头声调（`→↓↗↘`）的 IPA，而 171 音素中文词表用的是数字声调 1-5。箭头声调会被词表**全部过滤掉**，结果就是含混的乱音、完全听不懂——即使模型文件正确也一样。
+>
+> 本节点改用 PyPI 上的 `misaki[zh]`（含 `jieba`／`pypinyin`／`cn2an`）做中文 G2P，再把箭头声调映射成数字 `→=1、↗=2、↓=3、↘=4`，并以 `is_phonemes=True` 直接把音素传给模型，绕开 espeak。misaki 输出的 `ꭧ`、`ɻ`、`ɤ` 三个 IPA 符号不在词表中，分别映射为 `ʨ`、`ɹ`、`ə`。经实测，中英文音色均可清晰朗读、转录 100% 准确。
+>
+> 因此 **`misaki[zh]` 是中文音色的必需依赖**，请按第 3 节用阿里云镜像安装：`pip install "misaki[zh]>=0.7.4" -i https://mirrors.aliyun.com/pypi/simple/`。（官方示例中的 `misaki-fork[zh]` 只在 GitHub 提供、PyPI 无镜像，无需使用。）
 
 - **日语、法语等其他语言**：当前 `voice` 选项只覆盖英语和中文普通话。其他语言请自备语音连接到 `audio` 输入。
 

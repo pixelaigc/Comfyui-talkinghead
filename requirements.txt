@@ -8,4 +8,5 @@ einops
 imageio
 imageio-ffmpeg
 huggingface_hub
-kokoro-onnx>=0.6.1   # English text-to-speech (female / male); runs on onnxruntime, Python 3.10-3.13
+kokoro-onnx>=0.6.1   # 英文 TTS（男声 / 女声）；基于 onnxruntime，支持 Python 3.10-3.13
+misaki[zh]>=0.7.4    # 中文 G2P：zh_* 音色必须依赖它（jieba / pypinyin / cn2an），否则发音含混不清
