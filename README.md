@@ -20,7 +20,7 @@
 ## 概览
 
 - **输入**：人物照片（必填）、台词语音（可选）
-- **无语音时**：用英语文本经 TTS（女声 / 男声）朗读
+- **无语音时**：用文本经 TTS 朗读，支持英语和中文普通话（男女声均有多个音色可选）
 - **输出**：带音频的视频（另外还输出 `frames` 和 `audio`）
 - **模型权重**：首次运行时自动下载，保存在本文件夹的 `weights/` 内
 
@@ -40,7 +40,7 @@
 |---|---|
 | `image`（必填） | 人物照片。若输入多张，仅使用第 1 张 |
 | `audio`（可选） | 自备台词语音。连接后 `text` 与 `voice` 将被忽略 |
-| `text` / `voice` / `tts_speed` | 无语音时的英语 TTS。`voice` 可选 female / male |
+| `text` / `voice` / `tts_speed` | 无语音时的 TTS。`voice` 可选英语 female / male，或中文 `zh_*`（男女各 4 种） |
 | `renderer` | `full`（高质量）或 `realtime`（轻量、快速） |
 | `emotion` | 表情：default, neutral, happy, sad, angry, disgust, fear, surprise, contempt |
 | `head_motion` | 头部动作幅度。0 为静止，1.5 为较明显 |
@@ -170,17 +170,37 @@ snapshot_download(
 
 ## TTS 说明
 
-- **采用模型**：[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)。女声 `af_heart`、男声 `am_michael`（美式英语）。
+- **采用模型**：[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M)。英语女声 `af_heart`、男声 `am_michael`；中文普通话女声 4 个、男声 4 个（见下表）。
 - **运行方式**：经 [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)，在 onnxruntime 的 **CPU** 上运行。
 - **为何不用官方 `kokoro` 包**：官方包在 Python 3.13+ 上无法安装（其依赖 `misaki` 仅支持到 3.12），因此改用 `kokoro-onnx`，模型与音色相同。`kokoro-onnx` 不需要 torch / spacy / transformers，对 ComfyUI 环境影响更小。
 - **为何固定用 CPU**：若环境装了 `onnxruntime-gpu`，`kokoro-onnx` 会尝试包括 TensorRT 在内的全部 provider；TensorRT 的 DLL 缺失时会导致整个 ComfyUI 进程崩溃。TTS 很轻，CPU 足够。视频生成走 PyTorch（CUDA），与 TTS 设置无关。
 - **模型文件**：首次运行时自动下载 `kokoro-v1.0.onnx`（约 311 MB）和 `voices-v1.0.bin`（约 27 MB）到 `weights/kokoro/`。
-- **日语等非英语**：TTS 仅支持英语。请自备语音连接到 `audio` 输入。
+
+### 中文普通话音色（已内置，无需额外下载）
+
+`voices-v1.0.bin` 自带 8 个中文音色，`voice` 下拉框里可直接选。节点会按音色前缀自动切换语言（`z*` → espeak `cmn`，其余 → `en-us`），**无需手工配置**。选中文音色时，`text` 请填写中文。
+
+| 下拉框选项 | 音色 ID | 性别 |
+|---|---|---|
+| `zh_female_xiaobei` | `zf_xiaobei` | 女 |
+| `zh_female_xiaoni` | `zf_xiaoni` | 女 |
+| `zh_female_xiaoxiao` | `zf_xiaoxiao` | 女 |
+| `zh_female_xiaoyi` | `zf_xiaoyi` | 女 |
+| `zh_male_yunjian` | `zm_yunjian` | 男 |
+| `zh_male_yunxi` | `zm_yunxi` | 男 |
+| `zh_male_yunxia` | `zm_yunxia` | 男 |
+| `zh_male_yunyang` | `zm_yunyang` | 男 |
+
+> **关于 HF 上的 `hexgrad/Kokoro-82M/voices/*.pt`**：那些是 PyTorch 原版音色文件（每个约 523 kB），`kokoro-onnx` 用的是转换后的 `voices-v1.0.bin`，里面**已经包含上述 8 个中文音色**，因此无需再从 HF 下载 `.pt` 或做格式转换。如确需新增其他 `.pt`，需将其转换为 `.npy`（shape `[510, 1, 256]`, `float32`）并按 key 名打包进 `voices-v1.0.bin`（本质是 zip 包）。
+>
+> **espeak 语言代码**：普通话是 `cmn`，不是 `zh`／`zh-CN`（后者会报 `language "zh" is not supported by the espeak backend`）。
+
+- **日语、法语等其他语言**：当前 `voice` 选项只覆盖英语和中文普通话。其他语言请自备语音连接到 `audio` 输入。
 
 ## 注意事项
 
-- **TTS 仅支持英语**（Kokoro-82M，基于 onnxruntime）。连接 `audio` 输入后 TTS 不会被使用。
-- 日语等非英语内容请自备语音连接到 `audio`；英语、尼泊尔语以外的唇形同步精度不作保证。
+- **TTS 支持英语和中文普通话**（Kokoro-82M，基于 onnxruntime）。连接 `audio` 输入后 TTS 不会被使用。
+- 日语、法语等其他语言请自备语音连接到 `audio`；英语、中文、尼泊尔语以外的唇形同步精度不作保证。
 - Mac 的 MPS 会导致输出异常（出现条纹），因此不使用 MPS 而回退到 CPU（较慢）。CUDA 环境（Windows，如 RTX 4080 SUPER）下，短音频的生成几乎瞬间完成。
 - 生成物为 AI 生成内容，使用真人照片时请获得本人许可。
 

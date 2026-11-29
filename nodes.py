@@ -82,7 +82,20 @@ def _torch_renderer_only():
         yield
 
 
-VOICES = {"female": "af_heart", "male": "am_michael"}  # Kokoro-82M 美式英语音色
+# Kokoro-82M 音色。随包 voices-v1.0.bin 已内置 8 个中文普通话音色
+# （zf_* 女声 / zm_* 男声），语言代码在 _synthesize 中自动切换。
+VOICES = {
+    "female": "af_heart",
+    "male": "am_michael",
+    "zh_female_xiaobei": "zf_xiaobei",
+    "zh_female_xiaoni": "zf_xiaoni",
+    "zh_female_xiaoxiao": "zf_xiaoxiao",
+    "zh_female_xiaoyi": "zf_xiaoyi",
+    "zh_male_yunjian": "zm_yunjian",
+    "zh_male_yunxi": "zm_yunxi",
+    "zh_male_yunxia": "zm_yunxia",
+    "zh_male_yunyang": "zm_yunyang",
+}
 _TTS_FILES = {  # 首次使用时下载到 weights/kokoro/
     "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
     "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
@@ -117,7 +130,10 @@ def _synthesize(text, voice, speed):
         import onnxruntime as ort
         session = ort.InferenceSession(str(paths["kokoro-v1.0.onnx"]), providers=["CPUExecutionProvider"])
         _tts["model"] = Kokoro.from_session(session, str(paths["voices-v1.0.bin"]))
-    wav, sr = _tts["model"].create(text, voice=VOICES[voice], speed=speed, lang="en-us")
+    voice_id = VOICES[voice]
+    # 普通话的 espeak 语言代码是 "cmn"（不是 "zh"）；z 开头音色均为中文。
+    lang = "cmn" if voice_id.startswith("z") else "en-us"
+    wav, sr = _tts["model"].create(text, voice=voice_id, speed=speed, lang=lang)
     if len(wav) == 0:
         raise ValueError("文本转语音未产生音频；文本是否为空或包含非英语内容？")
     return {"waveform": torch.from_numpy(wav).float()[None, None], "sample_rate": int(sr)}
@@ -142,7 +158,7 @@ class TalkingheadGenerate:
             "required": {
                 "image": ("IMAGE",),
                 "text": ("STRING", {"multiline": True, "default": "Hello! Nice to meet you.",
-                                    "tooltip": "仅支持英语。未连接 audio 时由 TTS 语音朗读。"}),
+                                    "tooltip": "未连接 audio 时由 TTS 朗读。英文音色请用英文文本，zh_* 中文音色请用中文文本。"}),
                 "voice": (list(VOICES), {"default": "female", "tooltip": "TTS 音色（仅在未连接 audio 时生效）"}),
                 "renderer": (["full", "realtime"], {"default": "full",
                              "tooltip": "full = 原始解码器，质量最佳；realtime = 轻量渲染器，速度更快。"}),
