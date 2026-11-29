@@ -216,6 +216,8 @@ class TalkingheadGenerate:
                 "tts_speed": ("FLOAT", {"default": 1.0, "min": 0.5, "max": 2.0, "step": 0.05}),
                 "keep_loaded": ("BOOLEAN", {"default": True,
                                 "tooltip": "将 Avatar 和渲染器保留在显存中，供下次运行复用"}),
+                "output_frames": ("BOOLEAN", {"default": False,
+                                  "tooltip": "默认关闭。把所有帧作为 IMAGE 返回会占用数 GB 内存；只用 video 输出时无需开启"}),
             },
         }
 
@@ -225,7 +227,7 @@ class TalkingheadGenerate:
     CATEGORY = "talkinghead"
 
     def generate(self, image, text, voice, renderer, emotion, head_motion, gestures, seed, audio=None,
-                 tts_speed=1.0, keep_loaded=True):
+                 tts_speed=1.0, keep_loaded=True, output_frames=False):
         import imageio
         if audio is None:
             if not text.strip():
@@ -240,15 +242,23 @@ class TalkingheadGenerate:
                 avatar.speak(wav_path, out_path, emotion=None if emotion == "default" else emotion,
                              head_motion=head_motion, gestures="auto" if gestures == "auto" else None, seed=seed)
             log.info("talkinghead: %s", avatar.last_stats)
-            reader = imageio.get_reader(out_path, "ffmpeg")
-            try:
-                frames = np.stack([f for f in reader])
-            finally:
-                reader.close()
-            result = [torch.from_numpy(frames).float() / 255.0, audio]
+            if output_frames:
+                # 此处内存峰值约为视频体积的 4 倍（uint8 帧 + float32 副本）。
+                # 用 div_() 原地除法，全程只分配一份 float32 副本。
+                reader = imageio.get_reader(out_path, "ffmpeg")
+                try:
+                    frames = np.stack([f for f in reader])
+                finally:
+                    reader.close()
+                frames_tensor = torch.from_numpy(frames).float().div_(255.0)
+                del frames
+            else:
+                # 视频输出已包含全部帧；除非 frames 输出真的被连接，否则不再把整段视频解码进内存。
+                frames_tensor = torch.zeros((1, 8, 8, 3), dtype=torch.float32)
+            result = [frames_tensor, audio]
             if VideoFromFile:
                 import folder_paths
-                dst = os.path.join(folder_paths.get_temp_directory(), f"talkinghead_{os.getpid()}_{seed}_{id(frames)}.mp4")
+                dst = os.path.join(folder_paths.get_temp_directory(), f"talkinghead_{os.getpid()}_{seed}_{id(result)}.mp4")
                 shutil.move(out_path, dst)
                 result.insert(0, VideoFromFile(dst))
         if not keep_loaded:

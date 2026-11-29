@@ -47,6 +47,7 @@
 | `gestures` | `auto` 时随语音节奏加入点头、倾斜 |
 | `seed` | 相同输入 + 相同 seed 可复现同一视频 |
 | `keep_loaded` | 是否将模型常驻显存，供下次运行复用 |
+| `output_frames` | 默认关闭。是否把全部帧作为 IMAGE 返回；**只用 video 输出时务必保持关闭**，否则长视频会占用数 GB 内存导致 OOM |
 
 输出为 `video`（VIDEO，含音频）、`frames`（IMAGE，25fps）、`audio`（AUDIO）。旧版 ComfyUI 无 VIDEO 类型时，仅输出 `frames` 和 `audio`。
 
@@ -160,6 +161,7 @@ snapshot_download(
 | `No module named 'librosa'` | 音频依赖 | `pip install librosa` |
 | `No module named 'mediapipe'` | 人脸检测 | `pip install --no-deps mediapipe` |
 | 下载超时 / HF 连接失败 | 权重 | 见第 4 节 |
+| `DefaultCPUAllocator: not enough memory: you tried to allocate ... bytes`（报在 `nodes.py` 的 `torch.from_numpy(frames)`） | **CPU 内存**不足，不是显存。`frames` 输出把整段视频解码成 float32，396 帧就要 ~7 GB | 保持 `output_frames=false`；只用 `video` 输出即可。确需 `frames` 时缩短视频或增大页面文件 |
 
 全部装完后，可用下面的命令一次性自检（把路径替换为你的实际路径）：
 
