@@ -127,7 +127,8 @@ set HF_ENDPOINT=https://hf-mirror.com
 
 | 权重 | 用途 | 目标目录 | 大小 |
 |---|---|---|---|
-| `kokoro-v1.0.onnx`、`voices-v1.0.bin` | TTS（节点自动从 GitHub release 下载，国内通常直连可用） | `<节点目录>/weights/kokoro/` | 约 311 MB + 27 MB |
+| `kokoro-v1.0.onnx`、`voices-v1.0.bin`（英语） | TTS（节点自动从 GitHub release 下载，国内通常直连可用） | `<节点目录>/weights/kokoro/` | 约 311 MB + 27 MB |
+| `kokoro-v1.1-zh.onnx`、`voices-v1.1-zh.bin`、`config-zh.json`（中文） | 中文 TTS（节点按音色自动下载；`config-zh.json` 走 HF 镜像） | `<节点目录>/weights/kokoro/` | 约 311 MB + 52 MB + 3 KB |
 | `ampixa/talkinghead` 的 `common/*`、`full/*`、`MANIFEST.json` | 数字人渲染（HF 下载） | `<节点目录>/weights/talkinghead/` | 约 265 MB（全部权重约 0.55 GB） |
 
 预下载 HF 权重的 Python 示例（用内嵌 Python 执行）：
@@ -174,26 +175,33 @@ snapshot_download(
 - **运行方式**：经 [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx)，在 onnxruntime 的 **CPU** 上运行。
 - **为何不用官方 `kokoro` 包**：官方包在 Python 3.13+ 上无法安装（其依赖 `misaki` 仅支持到 3.12），因此改用 `kokoro-onnx`，模型与音色相同。`kokoro-onnx` 不需要 torch / spacy / transformers，对 ComfyUI 环境影响更小。
 - **为何固定用 CPU**：若环境装了 `onnxruntime-gpu`，`kokoro-onnx` 会尝试包括 TensorRT 在内的全部 provider；TensorRT 的 DLL 缺失时会导致整个 ComfyUI 进程崩溃。TTS 很轻，CPU 足够。视频生成走 PyTorch（CUDA），与 TTS 设置无关。
-- **模型文件**：首次运行时自动下载 `kokoro-v1.0.onnx`（约 311 MB）和 `voices-v1.0.bin`（约 27 MB）到 `weights/kokoro/`。
+- **模型文件（双模型）**：首次运行时自动下载到 `weights/kokoro/`。
+  - 英语：`kokoro-v1.0.onnx`（311 MB）+ `voices-v1.0.bin`（27 MB）
+  - 中文：`kokoro-v1.1-zh.onnx`（311 MB）+ `voices-v1.1-zh.bin`（52 MB）+ `config-zh.json`（中文词表，来自 HF 镜像）
+  - 两个模型**按需分别加载、各自缓存**，只跑一种语言时不会都占内存。
 
-### 中文普通话音色（已内置，无需额外下载）
+### 中文普通话音色（v1.1-zh 专用模型）
 
-`voices-v1.0.bin` 自带 8 个中文音色，`voice` 下拉框里可直接选。节点会按音色前缀自动切换语言（`z*` → espeak `cmn`，其余 → `en-us`），**无需手工配置**。选中文音色时，`text` 请填写中文。
+**为什么必须用 v1.1-zh**：英文 v1.0 模型的词表只有 114 个音素、**不含声调数字**。若把中文音色塞进 v1.0，espeak 生成的声调（`ni2`、`kɑu5`）会被词表全部过滤掉，语音变得非常生硬、像机器人。v1.1-zh 模型的词表有 171 个音素、含声调 1-5，中文自然度显著提升。
 
-| 下拉框选项 | 音色 ID | 性别 |
+节点按音色 ID 前缀自动路由：`z*` → v1.1-zh + espeak `cmn` + 中文词表；其余 → v1.0 + `en-us`。**下拉框选项名保持不变**，工作流无需改动。选中文音色时 `text` 请填中文。
+
+| 下拉框选项 | 内部音色 ID（v1.1-zh） | 性别 |
 |---|---|---|
-| `zh_female_xiaobei` | `zf_xiaobei` | 女 |
-| `zh_female_xiaoni` | `zf_xiaoni` | 女 |
-| `zh_female_xiaoxiao` | `zf_xiaoxiao` | 女 |
-| `zh_female_xiaoyi` | `zf_xiaoyi` | 女 |
-| `zh_male_yunjian` | `zm_yunjian` | 男 |
-| `zh_male_yunxi` | `zm_yunxi` | 男 |
-| `zh_male_yunxia` | `zm_yunxia` | 男 |
-| `zh_male_yunyang` | `zm_yunyang` | 男 |
+| `zh_female_xiaobei` | `zf_001` | 女 |
+| `zh_female_xiaoni` | `zf_002` | 女 |
+| `zh_female_xiaoxiao` | `zf_003` | 女 |
+| `zh_female_xiaoyi` | `zf_004` | 女 |
+| `zh_male_yunjian` | `zm_009` | 男 |
+| `zh_male_yunxi` | `zm_010` | 男 |
+| `zh_male_yunxia` | `zm_011` | 男 |
+| `zh_male_yunyang` | `zm_012` | 男 |
 
-> **关于 HF 上的 `hexgrad/Kokoro-82M/voices/*.pt`**：那些是 PyTorch 原版音色文件（每个约 523 kB），`kokoro-onnx` 用的是转换后的 `voices-v1.0.bin`，里面**已经包含上述 8 个中文音色**，因此无需再从 HF 下载 `.pt` 或做格式转换。如确需新增其他 `.pt`，需将其转换为 `.npy`（shape `[510, 1, 256]`, `float32`）并按 key 名打包进 `voices-v1.0.bin`（本质是 zip 包）。
+> **关于 HF 上的 `hexgrad/Kokoro-82M/voices/*.pt`**：那些是 PyTorch 原版音色文件（约 523 kB/个），音色 ID 沿用 `zf_xiaoxiao` 这类名字，属于 v1.0 体系。中文音质真正好的 v1.1-zh 模型（`hexgrad/Kokoro-82M-v1.1-zh`）音色 ID 是数字编号（`zf_001` 等，共 100 个），本节点选了其中男女各 4 个映射成易记的下拉框名字。
 >
 > **espeak 语言代码**：普通话是 `cmn`，不是 `zh`／`zh-CN`（后者会报 `language "zh" is not supported by the espeak backend`）。
+>
+> **misaki 说明**：官方 v1.1-zh 示例用 `misaki-fork[zh]` 做 G2P，但该包只在 GitHub 提供、PyPI 各镜像均无；PyPI 上的 `misaki` 本体输出箭头声调（`↓`／`↘`），与 v1.1-zh 词表的数字声调不匹配。实测 espeak `cmn` 输出在中文词表下覆盖率 98-100%，声调完整保留，效果可用，故本节点采用 espeak 方案，无需额外安装 misaki。
 
 - **日语、法语等其他语言**：当前 `voice` 选项只覆盖英语和中文普通话。其他语言请自备语音连接到 `audio` 输入。
 

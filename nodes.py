@@ -82,25 +82,29 @@ def _torch_renderer_only():
         yield
 
 
-# Kokoro-82M 音色。随包 voices-v1.0.bin 已内置 8 个中文普通话音色
-# （zf_* 女声 / zm_* 男声），语言代码在 _synthesize 中自动切换。
+# Kokoro TTS。使用两套模型：v1.0 英文模型的词表只有 114 个音素、不含声调数字，
+# 中文音色走它会把声调全部过滤掉、听起来很生硬；因此中文改用 v1.1-zh
+# （171 个音素，含声调数字 1-5）。下拉框选项名保持不变，内部映射到 v1.1-zh 音色 ID。
 VOICES = {
     "female": "af_heart",
     "male": "am_michael",
-    "zh_female_xiaobei": "zf_xiaobei",
-    "zh_female_xiaoni": "zf_xiaoni",
-    "zh_female_xiaoxiao": "zf_xiaoxiao",
-    "zh_female_xiaoyi": "zf_xiaoyi",
-    "zh_male_yunjian": "zm_yunjian",
-    "zh_male_yunxi": "zm_yunxi",
-    "zh_male_yunxia": "zm_yunxia",
-    "zh_male_yunyang": "zm_yunyang",
+    "zh_female_xiaobei": "zf_001",
+    "zh_female_xiaoni": "zf_002",
+    "zh_female_xiaoxiao": "zf_003",
+    "zh_female_xiaoyi": "zf_004",
+    "zh_male_yunjian": "zm_009",
+    "zh_male_yunxi": "zm_010",
+    "zh_male_yunxia": "zm_011",
+    "zh_male_yunyang": "zm_012",
 }
 _TTS_FILES = {  # 首次使用时下载到 weights/kokoro/
     "kokoro-v1.0.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx",
     "voices-v1.0.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin",
+    "kokoro-v1.1-zh.onnx": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.1-zh.onnx",
+    "voices-v1.1-zh.bin": "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.1-zh.bin",
+    "config-zh.json": "https://hf-mirror.com/hexgrad/Kokoro-82M-v1.1-zh/resolve/main/config.json",
 }
-_tts = {"model": None}
+_tts = {"en": None, "zh": None}
 
 
 def _download(url, dst):
@@ -113,13 +117,17 @@ def _download(url, dst):
 
 
 def _synthesize(text, voice, speed):
-    """英文文本 → AUDIO 字典（经 kokoro-onnx 调用 Kokoro-82M，Apache-2.0；支持 Python 3.10-3.13）。"""
+    """文本 → AUDIO 字典（经 kokoro-onnx 调用 Kokoro-82M，Apache-2.0；支持 Python 3.10-3.13）。
+    中文用 v1.1-zh 模型以保留声调，英文用 v1.0。"""
     try:
         from kokoro_onnx import Kokoro
     except ImportError as exc:
         raise ImportError("文本转语音需要 `kokoro-onnx` 包：请执行 pip install -r requirements.txt "
                           "（或改为连接一个 audio 输入）") from exc
-    if _tts["model"] is None:
+    voice_id = VOICES[voice]
+    is_zh = voice_id.startswith("z")
+    key = "zh" if is_zh else "en"
+    if _tts[key] is None:
         paths = {}
         for name, url in _TTS_FILES.items():
             paths[name] = WEIGHTS_DIR / "kokoro" / name
@@ -128,14 +136,19 @@ def _synthesize(text, voice, speed):
         # 显式固定使用 CPU：若装了 onnxruntime-gpu，kokoro-onnx 会尝试所有 provider
         #（包括 TensorRT），当 TensorRT 的 DLL 缺失时会导致整个 ComfyUI 进程崩溃。
         import onnxruntime as ort
-        session = ort.InferenceSession(str(paths["kokoro-v1.0.onnx"]), providers=["CPUExecutionProvider"])
-        _tts["model"] = Kokoro.from_session(session, str(paths["voices-v1.0.bin"]))
-    voice_id = VOICES[voice]
-    # 普通话的 espeak 语言代码是 "cmn"（不是 "zh"）；z 开头音色均为中文。
-    lang = "cmn" if voice_id.startswith("z") else "en-us"
-    wav, sr = _tts["model"].create(text, voice=voice_id, speed=speed, lang=lang)
+        if is_zh:
+            session = ort.InferenceSession(str(paths["kokoro-v1.1-zh.onnx"]), providers=["CPUExecutionProvider"])
+            # 必须显式传入 171 音素的中文词表（含声调数字），否则 espeak 的声调会被
+            # 默认 114 音素英文词表过滤掉，语音听起来像机器人。
+            _tts[key] = Kokoro.from_session(session, str(paths["voices-v1.1-zh.bin"]),
+                                            vocab_config=str(paths["config-zh.json"]))
+        else:
+            session = ort.InferenceSession(str(paths["kokoro-v1.0.onnx"]), providers=["CPUExecutionProvider"])
+            _tts[key] = Kokoro.from_session(session, str(paths["voices-v1.0.bin"]))
+    lang = "cmn" if is_zh else "en-us"  # 普通话的 espeak 代码是 "cmn"，不是 "zh"
+    wav, sr = _tts[key].create(text, voice=voice_id, speed=speed, lang=lang)
     if len(wav) == 0:
-        raise ValueError("文本转语音未产生音频；文本是否为空或包含非英语内容？")
+        raise ValueError("文本转语音未产生音频；文本是否为空或语言不受支持？")
     return {"waveform": torch.from_numpy(wav).float()[None, None], "sample_rate": int(sr)}
 
 
