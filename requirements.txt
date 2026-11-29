@@ -1,0 +1,11 @@
+# Install with:  pip install -r requirements.txt   (torch is already in your ComfyUI environment)
+# The ampixa_talkinghead package itself is installed WITHOUT its own dependency pins, so it cannot replace
+# ComfyUI's torch / numpy / opencv:   pip install --no-deps git+https://github.com/Ampixa/talkinghead
+scipy
+librosa
+mediapipe>=0.10
+einops
+imageio
+imageio-ffmpeg
+huggingface_hub
+kokoro-onnx>=0.6.1   # English text-to-speech (female / male); runs on onnxruntime, Python 3.10-3.13
